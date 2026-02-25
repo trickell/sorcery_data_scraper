@@ -1,0 +1,39 @@
+{
+  "manifest_version": 3,
+  "name": "Sorcery Price Tracker",
+  "version": "1.0.3",
+  "description": "Displays TCGPlayer prices for Sorcery: Contested Realm cards on Curiosa.io",
+  "permissions": [
+    "storage",
+    "scripting",
+    "alarms"
+  ],
+  "host_permissions": [
+    "https://www.tcgplayer.com/*",
+    "https://curiosa.io/*",
+    "https://api.sorcerytcg.com/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": ["https://www.tcgplayer.com/categories/trading-and-collectible-card-games/sorcery-contested-realm/price-guides/*"],
+      "js": ["content_tcgplayer.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://curiosa.io/*"],
+      "js": ["content_curiosa.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  }
+}
