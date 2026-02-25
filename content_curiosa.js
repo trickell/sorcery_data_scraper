@@ -1,6 +1,13 @@
 // content_curiosa.js
-// Runs on curiosa.io. Fetches stored prices from background.js and
-// injects price badges next to card names in deck lists and card pages.
+// Runs on curiosa.io. Injects TCGPlayer prices into deck pages.
+//
+// Set resolution:
+//   Curiosa loads the full deck card list via a single tRPC GET request:
+//     /api/trpc/deck.getDecklistById?batch=1&input=...
+//   Each entry in the response contains a top-level `variant` object with
+//   `variant.setCard.set.name` — the EXACT set the deck builder chose.
+//   We intercept this one request, build the full cardSetMap in one shot,
+//   then inject precise set-aware prices immediately.
 
 (function () {
   'use strict';
@@ -8,49 +15,213 @@
   // ─────────────────────────────────────────────
   // State
   // ─────────────────────────────────────────────
-  let priceData = {};
-  let lastUrl = '';
-  let observer = null;
+  let priceData     = {};   // "CardName|set-slug" and "CardName" → price obj
+  let cardSetMap    = {};   // cardName.toLowerCase() → setSlug
+  let lastUrl       = '';
+  let observer      = null;
   let debounceTimer = null;
-  let isInjecting = false; // prevents observer loop on our own DOM writes
+  let isInjecting   = false;
+  let deckResolved  = false; // true once getDecklist has been parsed
 
   // ─────────────────────────────────────────────
-  // Init: load prices then start watching the page
+  // Set name → TCGPlayer URL slug mapping.
+  // Extend this as new Sorcery sets release.
+  // Set codes from Curiosa: alp, bet, ath, goh, pro
+  // ─────────────────────────────────────────────
+  const SET_NAME_TO_SLUG = {
+    'alpha':              'alpha',
+    'beta':               'beta',
+    'arthurian legends':  'arthurian-legends',
+    'gothic horrors':     'gothic-horrors',
+    'promotional':        'promotional',
+  };
+
+  // Also map by set code directly as a fallback
+  const SET_CODE_TO_SLUG = {
+    'alp': 'alpha',
+    'bet': 'beta',
+    'ath': 'arthurian-legends',
+    'goh': 'gothic-horrors',
+    'pro': 'promotional',
+  };
+
+  function resolveSetSlug(setName, setCode) {
+    // Try name first
+    const byName = SET_NAME_TO_SLUG[setName?.toLowerCase().trim()];
+    if (byName) return byName;
+    // Try code
+    const byCode = SET_CODE_TO_SLUG[setCode?.toLowerCase().trim()];
+    if (byCode) return byCode;
+    // Last resort: slugify the name
+    return setName?.toLowerCase().trim().replace(/\s+/g, '-') || 'unknown';
+  }
+
+  // ─────────────────────────────────────────────
+  // Intercept fetch to catch the tRPC decklist
+  // request. This is a GET to:
+  //   /api/trpc/deck.getDecklistById?batch=1&input=...
+  //
+  // The response shape per card entry:
+  // {
+  //   card: { name: "Apprentice Wizard", slug: "..." },
+  //   variant: {
+  //     slug: "alp-apprentice_wizard-b-s",
+  //     setCard: {
+  //       set: { code: "alp", name: "Alpha" }
+  //     }
+  //   },
+  //   quantity: 3
+  // }
+  // ─────────────────────────────────────────────
+  function interceptFetch() {
+    const originalFetch = window.fetch;
+    window.fetch = async function (...args) {
+      const url = typeof args[0] === 'string' ? args[0] : args[0]?.url;
+      const response = await originalFetch.apply(this, args);
+
+      if (url?.includes('deck.getDecklistById')) {
+        response.clone().json().then(data => {
+          handleDecklistResponse(data);
+        }).catch(e => {
+          console.warn('[Sorcery Tracker] Failed to parse decklist response:', e.message);
+        });
+      }
+
+      return response;
+    };
+  }
+
+  // ─────────────────────────────────────────────
+  // Parse the tRPC decklist response.
+  // tRPC batch responses are wrapped in an array:
+  // [ { result: { data: { json: [ ...cardEntries ] } } } ]
+  // ─────────────────────────────────────────────
+  function handleDecklistResponse(data) {
+    try {
+      // tRPC batch wraps in array
+      const batch = Array.isArray(data) ? data : [data];
+      let entries = null;
+
+      for (const item of batch) {
+        const json = item?.result?.data?.json;
+        if (Array.isArray(json) && json.length > 0 && json[0]?.card) {
+          entries = json;
+          break;
+        }
+      }
+
+      if (!entries) {
+        console.warn('[Sorcery Tracker] Could not find card entries in decklist response.');
+        return;
+      }
+
+      let resolved = 0;
+      for (const entry of entries) {
+        const cardName = entry?.card?.name?.trim();
+        if (!cardName) continue;
+
+        // The variant object tells us EXACTLY which set this card is from
+        const set     = entry?.variant?.setCard?.set;
+        const setName = set?.name?.trim();
+        const setCode = set?.code?.trim();
+
+        if (!setName && !setCode) continue;
+
+        const slug = resolveSetSlug(setName, setCode);
+        cardSetMap[cardName.toLowerCase()] = slug;
+        resolved++;
+      }
+
+      console.info(`[Sorcery Tracker] Decklist resolved: ${resolved}/${entries.length} cards mapped to sets.`);
+      deckResolved = true;
+
+      // Re-inject with precise set data now available
+      if (location.href.includes('/decks/')) {
+        setTimeout(injectPrices, 50);
+      }
+    } catch (e) {
+      console.warn('[Sorcery Tracker] Error parsing decklist:', e.message);
+    }
+  }
+
+  // ─────────────────────────────────────────────
+  // Actively fetch the decklist via tRPC so we
+  // are never dependent on intercepting Curiosa's
+  // own request (which fires before our script
+  // at document_idle). We construct the URL from
+  // the deck ID in the page URL.
+  //
+  // tRPC batch GET pattern:
+  //   /api/trpc/deck.getDecklistById?batch=1
+  //     &input={"0":{"json":{"id":"<deckId>","tracking":false}}}
+  // ─────────────────────────────────────────────
+  async function fetchDecklist(deckId) {
+    try {
+      const input = encodeURIComponent(JSON.stringify({
+        "0": { "json": { "id": deckId, "tracking": false } }
+      }));
+      const url = `/api/trpc/deck.getDecklistById?batch=1&input=${input}`;
+      console.info('[Sorcery Tracker] Fetching decklist for deck:', deckId);
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      handleDecklistResponse(data);
+    } catch (e) {
+      console.warn('[Sorcery Tracker] Failed to fetch decklist:', e.message);
+    }
+  }
+
+  function getDeckIdFromUrl(href) {
+    const match = href.match(/\/decks\/([a-z0-9]+)/i);
+    return match ? match[1] : null;
+  }
+
+  // ─────────────────────────────────────────────
+  // Init
   // ─────────────────────────────────────────────
   async function init() {
+    interceptFetch();
+
     const response = await sendMessage({ type: 'GET_PRICES' });
     if (!response || Object.keys(response.prices).length === 0) {
-      console.info('[Sorcery Tracker] No price data yet. Visit TCGPlayer to scrape prices first.');
+      console.info('[Sorcery Tracker] No price data yet. Visit TCGPlayer price guides first.');
       return;
     }
 
     priceData = response.prices;
-    console.info(`[Sorcery Tracker] Loaded ${Object.keys(priceData).length} card prices.`);
+    console.info(`[Sorcery Tracker] Loaded ${Object.keys(priceData).length} price entries.`);
 
+    // Inject immediately with name-only fallback
     injectPrices();
     watchForNavigation();
     startMutationObserver();
+
+    // Actively fetch the decklist — don't wait for interception
+    const deckId = getDeckIdFromUrl(location.href);
+    if (deckId) fetchDecklist(deckId);
   }
 
   // ─────────────────────────────────────────────
-  // SPA navigation detection — Next.js doesn't
-  // always fire popstate, so we poll the URL.
+  // SPA navigation detection — reset state and
+  // re-fetch decklist on deck page changes
   // ─────────────────────────────────────────────
   function watchForNavigation() {
     lastUrl = location.href;
     setInterval(() => {
       if (location.href !== lastUrl) {
         lastUrl = location.href;
+        deckResolved = false;
+        cardSetMap   = {};
+        // Fetch the new deck's data
+        const deckId = getDeckIdFromUrl(location.href);
+        if (deckId) fetchDecklist(deckId);
         setTimeout(injectPrices, 800);
       }
     }, 500);
   }
 
   // ─────────────────────────────────────────────
-  // MutationObserver: re-run when Curiosa renders
-  // new card rows. The isInjecting guard prevents
-  // our own badge insertions from re-triggering
-  // this and wiping everything in a loop.
+  // MutationObserver
   // ─────────────────────────────────────────────
   function startMutationObserver() {
     if (observer) observer.disconnect();
@@ -62,10 +233,6 @@
     observer.observe(document.body, { childList: true, subtree: true });
   }
 
-  // ─────────────────────────────────────────────
-  // Main inject — sets isInjecting around all DOM
-  // writes so the observer ignores our own changes.
-  // ─────────────────────────────────────────────
   function injectPrices() {
     isInjecting = true;
     try {
@@ -76,52 +243,27 @@
         injectCardPagePrice();
       }
     } finally {
-      // 50ms gives the browser time to flush our DOM
-      // mutations through the observer queue before
-      // we re-open it for external changes.
       setTimeout(() => { isInjecting = false; }, 50);
     }
   }
 
   // ─────────────────────────────────────────────
-  // DECK PAGE
-  //
-  // Curiosa uses Tailwind — no semantic class names.
-  // Confirmed markup from DevTools:
-  //
-  //   <div class="group flex cursor-pointer flex-row justify-between p-1 ...">
-  //     <div class="flex ...">               <- LEFT side
-  //       <span>3</span>                     <- deck quantity (first integer span)
-  //       <span class="group-hover:text-primary ...">Pudge Butcher</span>
-  //     </div>
-  //     <div class="flex ...">               <- RIGHT side (icons, copy-count bubble)
-  //       ...
-  //     </div>
-  //   </div>
-  //
-  // Strategy:
-  //   - Row    -> div.group containing a .group-hover:text-primary span
-  //   - Name   -> .group-hover:text-primary span
-  //   - Qty    -> first pure-integer span inside the LEFT child div only
-  //              (avoids misreading icon labels or copy-count on the right)
+  // DECK PAGE injection
   // ─────────────────────────────────────────────
   function injectDeckPrices() {
-    // Wipe previous pass
     document.querySelectorAll('.sorcery-price-badge').forEach(el => el.remove());
     document.getElementById('sorcery-deck-total')?.remove();
-    // Clear processed flags so SPA navigation re-scans fresh
     document.querySelectorAll('div.group[data-sorcery-processed]').forEach(el => {
       delete el.dataset.sorceryProcessed;
     });
 
-    let deckTotal = 0;
+    let deckTotal    = 0;
     let matchedCards = 0;
     const unmatchedCards = [];
 
     document.querySelectorAll('div.group').forEach((row) => {
       if (row.dataset.sorceryProcessed) return;
 
-      // Name element — our confirmed selector
       const nameEl = row.querySelector('.group-hover\\:text-primary');
       if (!nameEl) return;
 
@@ -130,39 +272,36 @@
 
       row.dataset.sorceryProcessed = 'true';
 
-      // ── Quantity ──────────────────────────────
-      // Only look in the LEFT child div (row.children[0]).
-      // The right side contains action buttons whose
-      // text content we must not confuse for a qty.
+      // Quantity: first integer 1–4 in left child div
       let qty = 1;
       const leftDiv = row.children[0];
       if (leftDiv) {
-        const spans = leftDiv.querySelectorAll('span');
-        for (const span of spans) {
+        for (const span of leftDiv.querySelectorAll('span')) {
           const txt = span.innerText?.trim();
           if (/^\d+$/.test(txt)) {
             const n = parseInt(txt, 10);
-            if (n >= 1 && n <= 4) {
-              qty = n;
-              break;
-            }
+            if (n >= 1 && n <= 4) { qty = n; break; }
           }
         }
       }
 
-      const price = lookupPrice(cardName);
+      // Detect foil: Curiosa adds "underline-sparkle" class to foil card names
+      const isFoil = nameEl.classList.contains('underline-sparkle') ||
+                     !!nameEl.closest('.underline-sparkle') ||
+                     !!nameEl.querySelector('.underline-sparkle');
+
+      const price = lookupPrice(cardName, isFoil);
 
       if (price) {
         matchedCards++;
         deckTotal += price.value * qty;
-        // Badge shows unit price; tooltip shows line total when qty > 1
-        const badge = makeBadge(price.display);
+        const badge = makeBadge(price.display, price.set, false, isFoil);
         if (qty > 1) {
-          badge.title = `$${(price.value * qty).toFixed(2)} total (${qty} x ${price.display})`;
+          badge.title = `$${(price.value * qty).toFixed(2)} total (${qty} × ${price.display})${price.set ? ' — ' + price.set : ''}${isFoil ? ' · Foil' : ''}`;
         }
         nameEl.appendChild(badge);
       } else {
-        unmatchedCards.push(cardName);
+        unmatchedCards.push(cardName + (isFoil ? ' (foil)' : ''));
       }
     });
 
@@ -171,57 +310,87 @@
     }
 
     if (unmatchedCards.length > 0) {
-      console.info('[Sorcery Tracker] Unmatched cards (no TCGPlayer price found):', unmatchedCards);
-    }
-
-    if (matchedCards === 0 && unmatchedCards.length === 0) {
-      console.info('[Sorcery Tracker] No card rows detected yet — waiting for DOM...');
+      console.info('[Sorcery Tracker] Unmatched cards:', unmatchedCards);
     }
   }
 
   // ─────────────────────────────────────────────
-  // CARD DETAIL PAGE
+  // CARD DETAIL PAGE injection
   // ─────────────────────────────────────────────
   function injectCardPagePrice() {
     document.querySelectorAll('.sorcery-price-badge').forEach(el => el.remove());
-
     const titleEl = document.querySelector('h1');
     if (!titleEl) return;
-
     const cardName = titleEl.innerText?.trim();
     if (!cardName) return;
-
-    const price = lookupPrice(cardName);
-    if (price) {
-      titleEl.appendChild(makeBadge(price.display, true));
-    }
+    // Check for foil indicator on card detail page
+    const isFoil = !!document.querySelector('.underline-sparkle');
+    const price = lookupPrice(cardName, isFoil);
+    if (price) titleEl.appendChild(makeBadge(price.display, price.set, true, isFoil));
   }
 
   // ─────────────────────────────────────────────
-  // Price lookup — three-tier matching:
-  //   1. Exact key match
-  //   2. Normalized match (strips set/rarity labels)
-  //   3. Fuzzy prefix (handles subtitle variants)
+  // Price lookup — set-aware with foil support
+  //
+  // When isFoil=true, keys tried are the "|foil" variants:
+  //   1. "CardName|set-slug|foil"
+  //   2. Normalized "CardName|set-slug|foil"
+  //   3. "CardName|foil"
+  //   4. Normalized "CardName|foil"
+  //   5. Fuzzy prefix on "CardName|foil"
+  // When isFoil=false, same tiers without "|foil".
   // ─────────────────────────────────────────────
-  function lookupPrice(curiosaName) {
-    if (priceData[curiosaName]) return priceData[curiosaName];
+  function lookupPrice(cardName, isFoil = false) {
+    const knownSlug = cardSetMap[cardName.toLowerCase()];
+    const foilSuffix = isFoil ? '|foil' : '';
+    const normalized = normalizeName(cardName);
 
-    const normalized = normalizeName(curiosaName);
-    for (const [storedName, priceObj] of Object.entries(priceData)) {
-      if (normalizeName(storedName) === normalized) return priceObj;
+    // 1: Exact set-aware
+    if (knownSlug) {
+      const setKey = `${cardName}|${knownSlug}${foilSuffix}`;
+      if (priceData[setKey]) return priceData[setKey];
     }
 
-    for (const [storedName, priceObj] of Object.entries(priceData)) {
-      if (normalizeName(storedName).startsWith(normalized)) return priceObj;
+    // 2: Normalized set-aware
+    if (knownSlug) {
+      for (const [key, obj] of Object.entries(priceData)) {
+        if (isFoil && !key.endsWith('|foil')) continue;
+        if (!isFoil && key.endsWith('|foil')) continue;
+        const parts = key.split('|');
+        if (parts.length < 2) continue;
+        if (normalizeName(parts[0]) === normalized && parts[1] === knownSlug) return obj;
+      }
+    }
+
+    // 3: Name-only exact
+    const nameOnlyKey = `${cardName}${foilSuffix}`;
+    if (priceData[nameOnlyKey]) return priceData[nameOnlyKey];
+
+    // 4: Name-only normalized
+    for (const [key, obj] of Object.entries(priceData)) {
+      if (isFoil && !key.endsWith('|foil')) continue;
+      if (!isFoil && key.endsWith('|foil')) continue;
+      const basePart = key.split('|')[0];
+      // skip set-aware keys (they have a set slug as second segment)
+      const segments = key.split('|');
+      if (!isFoil && segments.length > 1) continue;
+      if (isFoil && segments.length > 2) continue;
+      if (normalizeName(basePart) === normalized) return obj;
+    }
+
+    // 5: Fuzzy prefix name-only
+    for (const [key, obj] of Object.entries(priceData)) {
+      if (isFoil && !key.endsWith('|foil')) continue;
+      if (!isFoil && key.endsWith('|foil')) continue;
+      const segments = key.split('|');
+      if (!isFoil && segments.length > 1) continue;
+      if (isFoil && segments.length > 2) continue;
+      if (normalizeName(segments[0]).startsWith(normalized)) return obj;
     }
 
     return null;
   }
 
-  // ─────────────────────────────────────────────
-  // Normalize card names for cross-source matching.
-  // Must stay in sync with background.js version.
-  // ─────────────────────────────────────────────
   function normalizeName(name) {
     return name
       .toLowerCase()
@@ -234,81 +403,72 @@
   }
 
   // ─────────────────────────────────────────────
-  // Price badge element
+  // Price badge
   // ─────────────────────────────────────────────
-  function makeBadge(displayPrice, large = false) {
+  function makeBadge(displayPrice, setName, large = false, foil = false) {
     const badge = document.createElement('span');
     badge.className = 'sorcery-price-badge';
-    badge.innerText = displayPrice;
+    badge.innerText = (foil ? '✨ ' : '') + displayPrice;
+    const titleParts = [];
+    if (setName) titleParts.push(setName);
+    if (foil) titleParts.push('Foil');
+    titleParts.push('TCGPlayer market price');
+    badge.title = titleParts.join(' · ');
+    // Foil badges use a gold gradient; normal badges use green
+    const bg = foil
+      ? 'linear-gradient(135deg,#b8860b,#ffd700,#b8860b)'
+      : '#1a9c3e';
+    const color = foil ? '#1a1a2e' : '#ffffff';
     badge.style.cssText = [
-      'display: inline-block',
-      'background: #1a9c3e',
-      'color: #ffffff',
-      'font-size: ' + (large ? '14px' : '11px'),
-      'font-weight: 600',
-      'font-family: sans-serif',
-      'padding: ' + (large ? '3px 10px' : '2px 7px'),
-      'border-radius: 4px',
-      'margin-left: 8px',
-      'vertical-align: middle',
-      'letter-spacing: 0.02em',
-      'cursor: default'
+      'display:inline-block',
+      'background:' + bg,
+      'color:' + color,
+      'font-size:' + (large ? '14px' : '11px'),
+      'font-weight:700',
+      'font-family:sans-serif',
+      'padding:' + (large ? '3px 10px' : '2px 7px'),
+      'border-radius:4px',
+      'margin-left:8px',
+      'vertical-align:middle',
+      'letter-spacing:0.02em',
+      'cursor:default',
     ].join(';');
-    badge.title = 'TCGPlayer market price';
     return badge;
   }
 
   // ─────────────────────────────────────────────
-  // Deck total bar — sticky bar above card list
+  // Deck total bar
   // ─────────────────────────────────────────────
   function injectDeckTotal(total, matchedCount, unmatchedCount) {
     const bar = document.createElement('div');
     bar.id = 'sorcery-deck-total';
 
     const unpricedNote = unmatchedCount > 0
-      ? '<span style="opacity:0.55;font-size:11px;margin-left:8px;">(+' + unmatchedCount + ' unpriced)</span>'
+      ? `<span style="opacity:0.45;font-size:11px;margin-left:8px;">(+${unmatchedCount} unpriced)</span>`
       : '';
 
     bar.innerHTML =
       '<span style="font-size:16px;margin-right:8px;">&#x1F52E;</span>' +
-      '<strong style="font-size:15px;">$' + total.toFixed(2) + '</strong>' +
-      '<span style="opacity:0.6;font-size:12px;margin-left:8px;">deck total &middot; ' + matchedCount + ' cards priced' + unpricedNote + '</span>';
+      `<strong style="font-size:15px;">$${total.toFixed(2)}</strong>` +
+      `<span style="opacity:0.6;font-size:12px;margin-left:8px;">deck total &middot; ${matchedCount} cards${unpricedNote}</span>`;
 
     bar.style.cssText = [
-      'display: flex',
-      'align-items: center',
-      'background: #1a1a2e',
-      'color: #e0e0e0',
-      'font-family: sans-serif',
-      'padding: 10px 16px',
-      'border-radius: 8px',
-      'border-left: 4px solid #7c3aed',
-      'margin: 8px 0 12px 0',
-      'position: sticky',
-      'top: 4px',
-      'z-index: 9999',
-      'box-shadow: 0 2px 10px rgba(0,0,0,0.4)'
+      'display:flex', 'align-items:center',
+      'background:#1a1a2e', 'color:#e0e0e0',
+      'font-family:sans-serif', 'padding:10px 16px',
+      'border-radius:8px', 'border-left:4px solid #7c3aed',
+      'margin:8px 0 12px 0', 'position:sticky', 'top:4px',
+      'z-index:9998', 'box-shadow:0 2px 10px rgba(0,0,0,0.4)',
     ].join(';');
 
-    // Anchor to the direct parent of the first card row
-    // so the bar sits naturally above the list, not at
-    // the very top of the page.
-    const firstRow = document.querySelector('div.group');
+    const firstRow  = document.querySelector('div.group');
     const container = firstRow?.parentElement || document.querySelector('main') || document.body;
     container.insertBefore(bar, container.firstChild);
   }
 
-  // ─────────────────────────────────────────────
-  // Promisified message to background worker
-  // ─────────────────────────────────────────────
   function sendMessage(msg) {
-    return new Promise((resolve) => {
-      chrome.runtime.sendMessage(msg, resolve);
-    });
+    return new Promise(resolve => chrome.runtime.sendMessage(msg, resolve));
   }
 
-  // ─────────────────────────────────────────────
-  // Start
-  // ─────────────────────────────────────────────
   init();
 })();
