@@ -8,6 +8,10 @@
 //   "Card Name|set-slug|foil"   ← foil, set-aware
 //   "Card Name|foil"            ← foil, name-only fallback
 //
+// Each price object now includes a `url` field (the TCGPlayer PDP URL).
+// On save, existing entries are merged — price + url updated if changed,
+// new cards added, nothing deleted.
+//
 // Price guide table columns (0-indexed):
 //   [0] Name (.pdp-url)   [1] Rarity   [2] Low   [3] Mid
 //   [4] High   [5] Market   [6] Market w/ Shipping  <-- we use [6]
@@ -15,13 +19,13 @@
 (function () {
   'use strict';
 
-  const DEBOUNCE_MS          = 600;
-  const SCRAPE_INTERVAL_MS   = 2000;
-  const MAX_ATTEMPTS         = 15;
-  const PRICE_COLUMN_INDEX   = 6;
+  const DEBOUNCE_MS        = 600;
+  const SCRAPE_INTERVAL_MS = 2000;
+  const MAX_ATTEMPTS       = 15;
+  const PRICE_COLUMN_INDEX = 6;
 
-  let debounceTimer    = null;
-  let attemptCount     = 0;
+  let debounceTimer     = null;
+  let attemptCount      = 0;
   let scrapedOnThisPage = false;
 
   // ─────────────────────────────────────────────
@@ -48,18 +52,12 @@
   }
 
   // ─────────────────────────────────────────────
-  // Detect foil from card name.
-  // TCGPlayer appends " - Foil" or "(Foil)" to foil
-  // card names in the price guide table.
+  // Foil helpers
   // ─────────────────────────────────────────────
   function isFoilName(name) {
     return /\bfoil\b/i.test(name);
   }
 
-  // Strip the foil suffix to get the base card name.
-  // e.g. "Vile Imp - Alpha Foil" → "Vile Imp"
-  //      "Vile Imp (Foil)"       → "Vile Imp"
-  //      "Vile Imp - Foil"       → "Vile Imp"
   function stripFoilSuffix(name) {
     return name
       .replace(/\s*[-\u2013]\s*(alpha|beta|arthurian|gothic|promotional)?\s*foil\b.*/i, '')
@@ -118,10 +116,8 @@
 
   // ─────────────────────────────────────────────
   // Scrape the price guide table.
-  //
-  // For each row we store up to 4 keys:
-  //   Non-foil: "Name|set-slug"  and  "Name"
-  //   Foil:     "Name|set-slug|foil"  and  "Name|foil"
+  // Captures card name, price, AND the TCGPlayer
+  // PDP url from the .pdp-url anchor element.
   // ─────────────────────────────────────────────
   function scrapeCurrentPage() {
     const prices = {};
@@ -146,6 +142,10 @@
       const priceFloat = parseFloat(rawPrice.replace(/[^0-9.]/g, ''));
       if (isNaN(priceFloat) || priceFloat === 0) return;
 
+      // Capture the TCGPlayer PDP URL from the anchor tag
+      const href = nameEl.href || nameEl.closest('a')?.href || null;
+      const pdpUrl = href && href.startsWith('http') ? href : null;
+
       const foil = isFoilName(rawName);
       const baseName = foil ? stripFoilSuffix(rawName) : rawName;
 
@@ -155,21 +155,18 @@
         set:       setDisplayName,
         setSlug:   slug,
         foil:      foil,
+        url:       pdpUrl,
         source:    'tcgplayer',
         scrapedAt: Date.now(),
       };
 
       if (foil) {
-        // "Vile Imp|alpha|foil"
         prices[`${baseName}|${slug}|foil`] = priceObj;
-        // "Vile Imp|foil" — name-only foil fallback
         if (!prices[`${baseName}|foil`]) {
           prices[`${baseName}|foil`] = priceObj;
         }
       } else {
-        // "Vile Imp|alpha"
         prices[`${baseName}|${slug}`] = priceObj;
-        // "Vile Imp" — name-only fallback
         if (!prices[baseName]) {
           prices[baseName] = priceObj;
         }

@@ -80,19 +80,18 @@ async function handleSavePrices(rawPrices) {
   const existing     = await getStorageValue(PRICE_CACHE_KEY, {});
   const canonicalMap = await getStorageValue(CANONICAL_NAMES_KEY, {});
 
-  let added = 0;
+  let count = 0;
   for (const [rawKey, priceData] of Object.entries(rawPrices)) {
-    // Split on pipe to separate name from optional set slug
     const pipeIdx   = rawKey.indexOf('|');
     const rawName   = pipeIdx >= 0 ? rawKey.slice(0, pipeIdx) : rawKey;
-    const setSuffix = pipeIdx >= 0 ? rawKey.slice(pipeIdx)    : ''; // e.g. "|arthurian-legends"
+    const setSuffix = pipeIdx >= 0 ? rawKey.slice(pipeIdx)    : '';
 
     const normalized    = normalizeName(rawName);
     const canonicalName = canonicalMap[normalized] || normalized;
+    const storageKey    = canonicalName + setSuffix;
 
-    const storageKey = canonicalName + setSuffix; // e.g. "Tithe|arthurian-legends" or "Tithe"
     existing[storageKey] = priceData;
-    added++;
+    count++;
   }
 
   await chrome.storage.local.set({
@@ -100,7 +99,7 @@ async function handleSavePrices(rawPrices) {
     [LAST_SYNCED_KEY]: Date.now()
   });
 
-  console.log(`[Sorcery Tracker] Saved ${added} entries. Total: ${Object.keys(existing).length}`);
+  console.log(`[Sorcery Tracker] Saved ${count} entries. Total: ${Object.keys(existing).length}`);
   return { success: true, count: Object.keys(existing).length };
 }
 

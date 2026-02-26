@@ -1,5 +1,5 @@
 // content_curiosa.js
-// Runs on curiosa.io. Injects TCGPlayer prices into deck pages.
+// Runs on curiosa.io. Injects TCGPlayer prices into deck and collection pages.
 //
 // Set resolution:
 //   Curiosa loads the full deck card list via a single tRPC GET request:
@@ -239,6 +239,8 @@
       const url = location.href;
       if (url.includes('/decks/')) {
         injectDeckPrices();
+      } else if (url.includes('/collection')) {
+        injectCollectionPrices();
       } else if (url.includes('/cards/')) {
         injectCardPagePrice();
       }
@@ -259,6 +261,7 @@
 
     let deckTotal    = 0;
     let matchedCards = 0;
+    let totalQty     = 0;
     const unmatchedCards = [];
 
     document.querySelectorAll('div.group').forEach((row) => {
@@ -294,8 +297,9 @@
 
       if (price) {
         matchedCards++;
+        totalQty += qty;
         deckTotal += price.value * qty;
-        const badge = makeBadge(price.display, price.set, false, isFoil);
+        const badge = makeBadge(price.display, price.set, false, isFoil, price.url);
         if (qty > 1) {
           badge.title = `$${(price.value * qty).toFixed(2)} total (${qty} × ${price.display})${price.set ? ' — ' + price.set : ''}${isFoil ? ' · Foil' : ''}`;
         }
@@ -306,11 +310,223 @@
     });
 
     if (matchedCards > 0) {
-      injectDeckTotal(deckTotal, matchedCards, unmatchedCards.length);
+      injectDeckTotal(deckTotal, matchedCards, totalQty, unmatchedCards.length);
     }
 
     if (unmatchedCards.length > 0) {
       console.info('[Sorcery Tracker] Unmatched cards:', unmatchedCards);
+    }
+  }
+
+
+  // ─────────────────────────────────────────────
+  // COLLECTION PAGE injection
+  //
+  // Markup structure (from confirmed Curiosa HTML):
+  //   <td class="hover:text-primary flex select-none flex-col ...">
+  //     <!-- Top row: total qty + card name -->
+  //     <div class="flex h-[24px] cursor-pointer flex-row items-center justify-between">
+  //       <div>
+  //         <span class="inline-block min-w-[30px] px-2">2</span>   ← total qty
+  //         <span class="relative select-none false">Mix Terra</span> ← card name
+  //       </div>
+  //     </div>
+  //     <!-- Collapsible set breakdown rows -->
+  //     <div class="inset-arrow-target flex items-center pl-6">
+  //       <span class="inline-block pr-3 min-w-[20px]">2</span>   ← qty per set
+  //       <div class="italic flex items-center whitespace-nowrap">
+  //         <span>Beta</span>                                       ← set display name
+  //       </div>
+  //     </div>
+  //   </td>
+  //
+  // Strategy: read set name & qty directly from the DOM sub-rows.
+  // No extra fetch needed — the data is already in the page.
+  // ─────────────────────────────────────────────
+  function injectCollectionPrices() {
+    // Clean up previous injections
+    document.querySelectorAll('.sorcery-price-badge').forEach(el => el.remove());
+    document.querySelectorAll('.sorcery-set-price-line').forEach(el => el.remove());
+    document.getElementById('sorcery-collection-total')?.remove();
+    document.querySelectorAll('[data-sorcery-processed]').forEach(el => {
+      delete el.dataset.sorceryProcessed;
+    });
+
+    let collectionTotal = 0;
+    let matchedCards    = 0;
+    let totalQty        = 0;
+    let uniqueCards     = 0;
+    let unmatchedCount  = 0;
+
+    // Each card is a <td> with these classes
+    // Find card rows structurally — avoids CSS-escaping Tailwind's hover: classes.
+    const nameSpans = document.querySelectorAll('td span.relative.select-none');
+    const cardRows  = [...new Set([...nameSpans].map(s => s.closest('td')).filter(Boolean))];
+
+    cardRows.forEach(row => {
+      if (row.dataset.sorceryProcessed) return;
+      row.dataset.sorceryProcessed = 'true';
+
+      // Get card name from the name span
+      const nameEl = row.querySelector('span.relative.select-none');
+      if (!nameEl) return;
+      const cardName = nameEl.innerText?.trim();
+      if (!cardName) return;
+
+      // Detect foil from underline-sparkle on the name span
+      const isFoil = nameEl.classList.contains('underline-sparkle') ||
+                     !!nameEl.closest('.underline-sparkle');
+
+      // Top-level quantity — always visible regardless of accordion state.
+      // Lives in the first <span class="inline-block min-w-[30px] px-2"> in the row.
+      const topQtyEl  = row.querySelector('span.inline-block');
+      const topQty    = parseInt(topQtyEl?.innerText?.trim(), 10) || 1;
+
+      // Find all set sub-rows in the collapsible section (only present when open)
+      const setRows = row.querySelectorAll('.inset-arrow-target');
+
+      if (setRows.length === 0) {
+        // Accordion is closed — use top-level qty + name-only price fallback.
+        // We still count qty accurately from the top-level span.
+        const price = lookupPrice(cardName, isFoil);
+        if (price) {
+          uniqueCards++;
+          matchedCards++;
+          totalQty        += topQty;
+          collectionTotal += price.value * topQty;
+          const badge = makeBadge(
+            topQty > 1 ? `$${(price.value * topQty).toFixed(2)}` : price.display,
+            price.set, false, isFoil, price.url
+          );
+          if (topQty > 1) {
+            badge.title = `${topQty} × ${price.display}${price.set ? ' — ' + price.set : ''} · TCGPlayer`;
+          }
+          nameEl.appendChild(badge);
+        } else {
+          unmatchedCount++;
+        }
+        return;
+      }
+
+      // Accordion is open — process each set sub-row individually for precise pricing.
+      let cardHasAnyPrice = false;
+      setRows.forEach(setRow => {
+        // Qty for this specific set
+        const qtyEl = setRow.querySelector('span.inline-block');
+        const qty   = parseInt(qtyEl?.innerText?.trim(), 10) || 1;
+
+        // Set name
+        const setNameEl      = setRow.querySelector('div.italic span');
+        const setDisplayName = setNameEl?.innerText?.trim();
+        if (!setDisplayName) return;
+
+        // Detect foil at sub-row level
+        const rowIsFoil = isFoil ||
+                          setDisplayName.toLowerCase().includes('foil') ||
+                          !!setRow.querySelector('.underline-sparkle');
+
+        // Clean set name (strip " (Foil)" suffix if present)
+        const cleanSetName = setDisplayName.replace(/\s*\(foil\)\s*$/i, '').trim();
+        const setSlug      = resolveSetSlug(cleanSetName, null);
+
+        const price = lookupPriceBySlug(cardName, setSlug, rowIsFoil);
+
+        if (price) {
+          cardHasAnyPrice  = true;
+          const lineTotal  = price.value * qty;
+          collectionTotal += lineTotal;
+          totalQty        += qty;
+          matchedCards++;
+
+          const badge = makeBadge(
+            qty > 1 ? `$${lineTotal.toFixed(2)}` : price.display,
+            null, false, rowIsFoil, price.url
+          );
+          badge.title = qty > 1
+            ? `${qty} × ${price.display} — ${cleanSetName}${rowIsFoil ? ' Foil' : ''} · TCGPlayer`
+            : `${cleanSetName}${rowIsFoil ? ' Foil' : ''} · TCGPlayer market price`;
+
+          setNameEl.parentElement.appendChild(badge);
+        } else {
+          unmatchedCount++;
+        }
+      });
+
+      if (!cardHasAnyPrice) unmatchedCount++;
+      if (cardHasAnyPrice) uniqueCards++;
+    });
+
+    if (matchedCards > 0) {
+      injectCollectionTotal(collectionTotal, uniqueCards, totalQty, unmatchedCount);
+    }
+
+    if (unmatchedCount > 0) {
+      console.info(`[Sorcery Tracker] Collection: ${unmatchedCount} unmatched entries`);
+    }
+  }
+
+  // Direct lookup by explicit set slug — used for collection where
+  // we read the set name straight from the DOM sub-rows.
+  function lookupPriceBySlug(cardName, setSlug, isFoil = false) {
+    const foilSuffix = isFoil ? '|foil' : '';
+    const normalized = normalizeName(cardName);
+
+    // 1: Exact "CardName|set-slug[|foil]"
+    const exact = `${cardName}|${setSlug}${foilSuffix}`;
+    if (priceData[exact]) return priceData[exact];
+
+    // 2: Normalized name + set slug
+    for (const [key, obj] of Object.entries(priceData)) {
+      if (isFoil && !key.endsWith('|foil')) continue;
+      if (!isFoil && key.endsWith('|foil')) continue;
+      const parts = key.split('|');
+      if (parts.length < 2) continue;
+      if (normalizeName(parts[0]) === normalized && parts[1] === setSlug) return obj;
+    }
+
+    // 3: Fall back to name-only
+    return lookupPrice(cardName, isFoil);
+  }
+
+  // ─────────────────────────────────────────────
+  // Collection total bar — injected above the
+  // Quick Filters row
+  // ─────────────────────────────────────────────
+  function injectCollectionTotal(total, uniqueCount, totalQty, unmatchedCount) {
+    const bar = document.createElement('div');
+    bar.id = 'sorcery-collection-total';
+
+    const unpricedNote = unmatchedCount > 0
+      ? `<span style="opacity:0.45;font-size:11px;margin-left:8px;">(+${unmatchedCount} unpriced)</span>`
+      : '';
+
+    const cardCountNote = totalQty !== uniqueCount
+      ? `${uniqueCount} unique · ${totalQty} total`
+      : `${uniqueCount} cards`;
+
+    bar.innerHTML =
+      '<span style="font-size:16px;margin-right:8px;">&#x1F52E;</span>' +
+      `<strong style="font-size:15px;">$${total.toFixed(2)}</strong>` +
+      `<span style="opacity:0.6;font-size:12px;margin-left:8px;">collection value &middot; ${cardCountNote}${unpricedNote}</span>`;
+
+    bar.style.cssText = [
+      'display:flex', 'align-items:center',
+      'background:#1a1a2e', 'color:#e0e0e0',
+      'font-family:sans-serif', 'padding:10px 16px',
+      'border-radius:8px', 'border-left:4px solid #f59e0b',
+      'margin:8px 0 12px 0',
+      'z-index:9998', 'box-shadow:0 2px 10px rgba(0,0,0,0.4)',
+    ].join(';');
+
+    // Insert directly before the first card <td> — i.e. just above the card list,
+    // below Quick Filters / Advanced Search / results count row.
+    const firstCardTd = document.querySelector('td span.relative.select-none')?.closest('td');
+    if (firstCardTd?.parentElement) {
+      firstCardTd.parentElement.insertBefore(bar, firstCardTd);
+    } else {
+      // Fallback: append to main
+      const main = document.querySelector('main') || document.body;
+      main.appendChild(bar);
     }
   }
 
@@ -326,7 +542,7 @@
     // Check for foil indicator on card detail page
     const isFoil = !!document.querySelector('.underline-sparkle');
     const price = lookupPrice(cardName, isFoil);
-    if (price) titleEl.appendChild(makeBadge(price.display, price.set, true, isFoil));
+    if (price) titleEl.appendChild(makeBadge(price.display, price.set, true, isFoil, price.url));
   }
 
   // ─────────────────────────────────────────────
@@ -405,21 +621,16 @@
   // ─────────────────────────────────────────────
   // Price badge
   // ─────────────────────────────────────────────
-  function makeBadge(displayPrice, setName, large = false, foil = false) {
-    const badge = document.createElement('span');
-    badge.className = 'sorcery-price-badge';
-    badge.innerText = (foil ? '✨ ' : '') + displayPrice;
+  function makeBadge(displayPrice, setName, large = false, foil = false, url = null) {
     const titleParts = [];
     if (setName) titleParts.push(setName);
     if (foil) titleParts.push('Foil');
     titleParts.push('TCGPlayer market price');
-    badge.title = titleParts.join(' · ');
-    // Foil badges use a gold gradient; normal badges use green
-    const bg = foil
-      ? 'linear-gradient(135deg,#b8860b,#ffd700,#b8860b)'
-      : '#1a9c3e';
+    const title = titleParts.join(' · ');
+
+    const bg    = foil ? 'linear-gradient(135deg,#b8860b,#ffd700,#b8860b)' : '#1a9c3e';
     const color = foil ? '#1a1a2e' : '#ffffff';
-    badge.style.cssText = [
+    const cssText = [
       'display:inline-block',
       'background:' + bg,
       'color:' + color,
@@ -431,15 +642,34 @@
       'margin-left:8px',
       'vertical-align:middle',
       'letter-spacing:0.02em',
-      'cursor:default',
+      'text-decoration:none',
     ].join(';');
+
+    if (url) {
+      // Wrap in a link to the TCGPlayer PDP
+      const link = document.createElement('a');
+      link.className = 'sorcery-price-badge';
+      link.href      = url;
+      link.target    = '_blank';
+      link.rel       = 'noopener noreferrer';
+      link.innerText = (foil ? '✨ ' : '') + displayPrice;
+      link.title     = title;
+      link.style.cssText = cssText + ';cursor:pointer';
+      return link;
+    }
+
+    const badge = document.createElement('span');
+    badge.className    = 'sorcery-price-badge';
+    badge.innerText    = (foil ? '✨ ' : '') + displayPrice;
+    badge.title        = title;
+    badge.style.cssText = cssText + ';cursor:default';
     return badge;
   }
 
   // ─────────────────────────────────────────────
   // Deck total bar
   // ─────────────────────────────────────────────
-  function injectDeckTotal(total, matchedCount, unmatchedCount) {
+  function injectDeckTotal(total, uniqueCount, totalQty, unmatchedCount) {
     const bar = document.createElement('div');
     bar.id = 'sorcery-deck-total';
 
@@ -447,10 +677,14 @@
       ? `<span style="opacity:0.45;font-size:11px;margin-left:8px;">(+${unmatchedCount} unpriced)</span>`
       : '';
 
+    const cardCountNote = totalQty !== uniqueCount
+      ? `${uniqueCount} unique · ${totalQty} total`
+      : `${uniqueCount} cards`;
+
     bar.innerHTML =
       '<span style="font-size:16px;margin-right:8px;">&#x1F52E;</span>' +
       `<strong style="font-size:15px;">$${total.toFixed(2)}</strong>` +
-      `<span style="opacity:0.6;font-size:12px;margin-left:8px;">deck total &middot; ${matchedCount} cards${unpricedNote}</span>`;
+      `<span style="opacity:0.6;font-size:12px;margin-left:8px;">deck total &middot; ${cardCountNote}${unpricedNote}</span>`;
 
     bar.style.cssText = [
       'display:flex', 'align-items:center',
