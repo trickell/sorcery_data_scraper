@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Sorcery Price Tracker",
-  "version": "1.0.13",
+  "version": "1.1.0",
   "description": "Displays TCGPlayer prices for Sorcery: Contested Realm cards on Curiosa.io",
   "permissions": [
     "storage",
