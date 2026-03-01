@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Privacy Policy — Sorcery Price Tracker</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600;700&family=Crimson+Pro:ital,wght@0,300;0,400;0,600;1,300;1,400&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --ink:        #1a1410;
+      --parchment:  #f5f0e8;
+      --parchment2: #ede6d6;
+      --gold:       #8b6914;
+      --gold-light: #c9971c;
+      --rule:       #c4aa7a;
+      --muted:      #6b5c42;
+      --accent:     #4a2c6e;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      background-color: var(--parchment);
+      background-image:
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='400'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.65' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='400' height='400' filter='url(%23noise)' opacity='0.04'/%3E%3C/svg%3E");
+      color: var(--ink);
+      font-family: 'Crimson Pro', Georgia, serif;
+      font-size: 18px;
+      line-height: 1.8;
+      min-height: 100vh;
+    }
+
+    /* ── Decorative top border ── */
+    .top-border {
+      height: 6px;
+      background: linear-gradient(90deg, var(--accent) 0%, var(--gold) 40%, var(--gold-light) 50%, var(--gold) 60%, var(--accent) 100%);
+    }
+
+    /* ── Page wrapper ── */
+    .page {
+      max-width: 760px;
+      margin: 0 auto;
+      padding: 60px 40px 100px;
+    }
+
+    /* ── Header ── */
+    header {
+      text-align: center;
+      padding-bottom: 48px;
+      border-bottom: 1px solid var(--rule);
+      margin-bottom: 52px;
+    }
+
+    .emblem {
+      font-size: 42px;
+      margin-bottom: 16px;
+      display: block;
+      filter: drop-shadow(0 2px 6px rgba(139,105,20,0.3));
+    }
+
+    h1 {
+      font-family: 'Cinzel', serif;
+      font-size: clamp(22px, 4vw, 34px);
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      color: var(--ink);
+      line-height: 1.2;
+      margin-bottom: 8px;
+    }
+
+    .subtitle {
+      font-family: 'Cinzel', serif;
+      font-size: 12px;
+      font-weight: 400;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--gold);
+      margin-bottom: 20px;
+    }
+
+    .effective-date {
+      font-size: 15px;
+      color: var(--muted);
+      font-style: italic;
+    }
+
+    /* ── Ornamental divider ── */
+    .ornament {
+      text-align: center;
+      color: var(--rule);
+      font-size: 22px;
+      letter-spacing: 0.4em;
+      margin: 48px 0;
+      user-select: none;
+    }
+
+    /* ── Sections ── */
+    section {
+      margin-bottom: 44px;
+    }
+
+    h2 {
+      font-family: 'Cinzel', serif;
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin-bottom: 14px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--parchment2);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    h2 .section-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      height: 24px;
+      background: var(--accent);
+      color: #fff;
+      border-radius: 50%;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0;
+      flex-shrink: 0;
+    }
+
+    p {
+      margin-bottom: 14px;
+      color: var(--ink);
+    }
+
+    p:last-child { margin-bottom: 0; }
+
+    /* ── Highlight box ── */
+    .highlight-box {
+      background: var(--parchment2);
+      border-left: 3px solid var(--gold);
+      border-radius: 0 6px 6px 0;
+      padding: 18px 22px;
+      margin: 20px 0;
+      font-style: italic;
+      color: var(--muted);
+      font-size: 17px;
+    }
+
+    /* ── Data table ── */
+    .data-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 20px 0;
+      font-size: 16px;
+    }
+
+    .data-table th {
+      font-family: 'Cinzel', serif;
+      font-size: 11px;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--muted);
+      text-align: left;
+      padding: 10px 14px;
+      background: var(--parchment2);
+      border-bottom: 2px solid var(--rule);
+    }
+
+    .data-table td {
+      padding: 11px 14px;
+      border-bottom: 1px solid var(--parchment2);
+      vertical-align: top;
+    }
+
+    .data-table tr:last-child td { border-bottom: none; }
+
+    .data-table td:first-child {
+      font-weight: 600;
+      color: var(--accent);
+      white-space: nowrap;
+      width: 38%;
+    }
+
+    /* ── Inline tag ── */
+    .tag {
+      display: inline-block;
+      background: #e8f5ee;
+      color: #1a6b3c;
+      font-family: 'Cinzel', serif;
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      padding: 2px 8px;
+      border-radius: 3px;
+      margin-left: 4px;
+      vertical-align: middle;
+    }
+
+    .tag.local { background: #e8f0ff; color: #2a4a9e; }
+    .tag.none  { background: #f5e8e8; color: #8b1a1a; }
+
+    /* ── Contact block ── */
+    .contact-block {
+      background: var(--ink);
+      color: var(--parchment);
+      border-radius: 8px;
+      padding: 28px 32px;
+      margin-top: 52px;
+      text-align: center;
+    }
+
+    .contact-block h2 {
+      font-family: 'Cinzel', serif;
+      color: var(--gold-light);
+      border-bottom-color: rgba(255,255,255,0.1);
+      justify-content: center;
+      font-size: 13px;
+    }
+
+    .contact-block p {
+      color: rgba(245,240,232,0.75);
+      font-size: 16px;
+      margin-bottom: 0;
+    }
+
+    /* ── Footer ── */
+    footer {
+      margin-top: 72px;
+      padding-top: 28px;
+      border-top: 1px solid var(--rule);
+      text-align: center;
+      font-size: 14px;
+      color: var(--muted);
+      font-style: italic;
+    }
+
+    footer strong {
+      font-style: normal;
+      font-family: 'Cinzel', serif;
+      font-size: 12px;
+      letter-spacing: 0.08em;
+      color: var(--gold);
+    }
+
+    /* ── Responsive ── */
+    @media (max-width: 600px) {
+      .page { padding: 40px 24px 80px; }
+      .data-table td:first-child { white-space: normal; width: auto; }
+    }
+
+    /* ── Fade-in animation ── */
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(16px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+
+    header { animation: fadeUp 0.6s ease both; }
+    section:nth-child(1) { animation: fadeUp 0.6s 0.1s ease both; }
+    section:nth-child(2) { animation: fadeUp 0.6s 0.2s ease both; }
+    section:nth-child(3) { animation: fadeUp 0.6s 0.3s ease both; }
+    section:nth-child(4) { animation: fadeUp 0.6s 0.4s ease both; }
+    section:nth-child(5) { animation: fadeUp 0.6s 0.5s ease both; }
+    section:nth-child(6) { animation: fadeUp 0.6s 0.6s ease both; }
+  </style>
+</head>
+<body>
+
+  <div class="top-border"></div>
+
+  <div class="page">
+
+    <header>
+      <span class="emblem">🔮</span>
+      <p class="subtitle">Chrome Extension</p>
+      <h1>Privacy Policy</h1>
+      <p class="subtitle">Sorcery Price Tracker</p>
+      <p class="effective-date">Effective date: March 1, 2026</p>
+    </header>
+
+    <div class="highlight-box">
+      The short version: Sorcery Price Tracker does not collect, transmit, or store any personal information. All data stays on your device, in your browser.
+    </div>
+
+    <div class="ornament">✦ &nbsp; ✦ &nbsp; ✦</div>
+
+    <section>
+      <h2><span class="section-num">1</span> Overview</h2>
+      <p>Sorcery Price Tracker ("the Extension") is a Chrome browser extension that displays TCGPlayer market prices for <em>Sorcery: Contested Realm</em> cards on Curiosa.io deck and collection pages.</p>
+      <p>This Privacy Policy describes what data the Extension accesses, how it is used, and how it is stored. We are committed to protecting your privacy and being transparent about our practices.</p>
+    </section>
+
+    <section>
+      <h2><span class="section-num">2</span> Data We Access</h2>
+      <p>The Extension reads and processes the following data solely to provide its core functionality:</p>
+
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Data</th>
+            <th>Purpose</th>
+            <th>Storage</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>TCGPlayer price data</td>
+            <td>Card prices scraped from TCGPlayer price guide pages you visit</td>
+            <td><span class="tag local">Local only</span></td>
+          </tr>
+          <tr>
+            <td>TCGPlayer card URLs</td>
+            <td>Product page links stored alongside prices for direct linking</td>
+            <td><span class="tag local">Local only</span></td>
+          </tr>
+          <tr>
+            <td>Curiosa deck contents</td>
+            <td>Card names and quantities read from the page to display prices</td>
+            <td><span class="tag none">Not stored</span></td>
+          </tr>
+          <tr>
+            <td>Curiosa collection contents</td>
+            <td>Card names and quantities read from the page to display prices</td>
+            <td><span class="tag none">Not stored</span></td>
+          </tr>
+          <tr>
+            <td>Canonical card names</td>
+            <td>Fetched from the public Sorcery TCG API for name normalization</td>
+            <td><span class="tag local">Local only</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2><span class="section-num">3</span> Data Storage</h2>
+      <p>All data stored by the Extension is saved exclusively in <strong>Chrome's local extension storage</strong> on your own device using the <code>chrome.storage.local</code> API. This data:</p>
+      <p>— Never leaves your device<br>
+         — Is never transmitted to any server operated by this Extension<br>
+         — Is never shared with any third party<br>
+         — Can be cleared at any time by removing the Extension</p>
+    </section>
+
+    <section>
+      <h2><span class="section-num">4</span> Third-Party Services</h2>
+      <p>The Extension interacts with the following third-party websites, solely at your direction when you visit them in your browser:</p>
+
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Service</th>
+            <th>Interaction</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>TCGPlayer.com</td>
+            <td>Price data is read from pages you actively visit. No additional requests are made to TCGPlayer beyond normal page loads.</td>
+          </tr>
+          <tr>
+            <td>Curiosa.io</td>
+            <td>The Extension reads deck and collection data from pages you actively visit, and makes requests to Curiosa's own API on your behalf to resolve card set information.</td>
+          </tr>
+          <tr>
+            <td>api.sorcerytcg.com</td>
+            <td>A public API used to fetch canonical card names for name normalization. No personal data is sent.</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <p>The Extension has no affiliation with TCGPlayer, Curiosa, or Sorcery: Contested Realm. These are independent services subject to their own privacy policies.</p>
+    </section>
+
+    <section>
+      <h2><span class="section-num">5</span> Data We Do Not Collect</h2>
+      <p>To be explicitly clear, the Extension does <strong>not</strong> collect, transmit, or have access to:</p>
+      <p>— Your name, email address, or any account credentials<br>
+         — Your browsing history outside of the specific pages it operates on<br>
+         — Your Curiosa account information or login status<br>
+         — Your TCGPlayer account information<br>
+         — Any analytics, telemetry, or usage data<br>
+         — IP addresses or device identifiers<br>
+         — Any form of personally identifiable information</p>
+    </section>
+
+    <section>
+      <h2><span class="section-num">6</span> Permissions Used</h2>
+      <p>The Extension requests the following Chrome permissions, each used solely for the stated purpose:</p>
+
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Permission</th>
+            <th>Reason</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>storage</td>
+            <td>Saves scraped price data locally on your device so prices persist between browser sessions.</td>
+          </tr>
+          <tr>
+            <td>scripting</td>
+            <td>Injects price badges into Curiosa.io pages to display prices next to card names.</td>
+          </tr>
+          <tr>
+            <td>alarms</td>
+            <td>Schedules a periodic refresh of canonical card names from the public Sorcery TCG API.</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2><span class="section-num">7</span> Changes to This Policy</h2>
+      <p>If this Privacy Policy is updated, the new version will be published at this URL with a revised effective date. Continued use of the Extension after any changes constitutes acceptance of the updated policy.</p>
+      <p>We do not anticipate changes that would introduce data collection — any such change would be communicated clearly.</p>
+    </section>
+
+    <div class="contact-block">
+      <h2>Questions?</h2>
+      <p>If you have any questions about this Privacy Policy or how the Extension handles data, you are welcome to open an issue on the extension's GitHub repository or reach out directly via the Chrome Web Store listing.</p>
+    </div>
+
+    <footer>
+      <strong>Sorcery Price Tracker</strong><br>
+      This extension is an independent fan tool and is not affiliated with<br>
+      TCGPlayer, Curiosa, or Stone Blade Entertainment.
+    </footer>
+
+  </div>
+
+</body>
+</html>
